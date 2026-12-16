@@ -1,0 +1,19 @@
+{
+  "name": "Altyazı - Kelime ve Deyim",
+  "short_name": "Altyazı",
+  "description": "Dizi altyazılarından çıkarılmış İngilizce kelime ve deyim listelerini çalıştıran mobil uygulama.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#e8edf3",
+  "theme_color": "#0b1017",
+  "icons": [
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
