@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Altyazı</title>
-<meta name="claude:search" content="Dizi altyazılarından çıkarılmış İngilizce kelime ve deyim listelerini (txt veya pdf) yükleyip çoktan seçmeli testle çalıştıran mobil uygulama. Altyazı kutusu görünümlü sorular, kelime listesi ve öğrenildi işaretleri vardır. Kelime kartı, flashcard ve vocabulary quiz uygulamasına benzer.">
+<meta name="claude:search" content="Dizi altyazılarından çıkarılmış İngilizce kelime ve deyim listelerini (txt, pdf veya docx) yükleyip çoktan seçmeli testle çalıştıran mobil uygulama. Altyazı kutusu görünümlü sorular, kelime listesi ve öğrenildi işaretleri vardır. Kelime kartı, flashcard ve vocabulary quiz uygulamasına benzer.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#0b1017">
@@ -67,7 +67,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--y);outline-offs
 </head>
 <body>
 <div id="app"></div>
-<input type="file" id="fi" accept=".txt,.pdf,text/plain,application/pdf" multiple hidden>
+<input type="file" id="fi" accept=".txt,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
 <input type="file" id="fj" accept=".json,application/json" hidden>
 <script>
 /* ---------- storage ---------- */
@@ -167,6 +167,52 @@ function pdfJoin(pages){
     const t=out[out.length-1];open=t.lastIndexOf('[')>t.lastIndexOf(']');
     prev=l;
   }));
+  return out.join('\n');
+}
+
+/* docx reader: docx is a zip, take word/document.xml out of it (no library needed) */
+async function docxText(file){
+  const buf=await file.arrayBuffer(),v=new DataView(buf),u8=new Uint8Array(buf),td=new TextDecoder();
+  let xml='';
+  try{
+    let z=buf.byteLength-22;while(v.getUint32(z,true)!==0x06054b50)z--;        // end of central directory
+    let p=v.getUint32(z+16,true);
+    for(let n=v.getUint16(z+10,true);n>0;n--){
+      const nl=v.getUint16(p+28,true);
+      if(td.decode(u8.subarray(p+46,p+46+nl))==='word/document.xml'){
+        const o=v.getUint32(p+42,true),a=o+30+v.getUint16(o+26,true)+v.getUint16(o+28,true);
+        const raw=new Blob([u8.subarray(a,a+v.getUint32(p+20,true))]);
+        xml=await (v.getUint16(p+10,true)?new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))):new Response(raw)).text();
+        break;
+      }
+      p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true);
+    }
+  }catch(e){}
+  if(!xml)throw {tr:'docx açılamadı'};
+  const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main',lines=[];
+  for(const p of new DOMParser().parseFromString(xml,'application/xml').getElementsByTagNameNS(W,'p')){
+    let t='';
+    for(const n of p.getElementsByTagNameNS(W,'*')){
+      if(n.localName==='t')t+=n.textContent;
+      else if(n.localName==='br'||n.localName==='cr')t+='\n';
+      else if(n.localName==='tab'&&n.parentNode.localName==='r')t+=' ';
+      else if(n.localName==='noBreakHyphen')t+='-';
+      else if(n.localName==='sym'&&/^F0(E0|E8)$/i.test(n.getAttributeNS(W,'char')||''))t+='->'; // arrow symbol made by Word autocorrect
+    }
+    t=t.normalize('NFKC').replace(/→/g,'->').replace(/[-–−]\s?>/g,'->');
+    if(t.trim()&&!t.includes('->')&&!t.trim().startsWith('[')&&p.getElementsByTagNameNS(W,'numPr').length)t='-> '+t; // Word turned "-> " into a bullet
+    lines.push(...t.split('\n').map(x=>x.replace(/\s+/g,' ').trim()));
+  }
+  const out=[];let open=false,gap=true;
+  lines.forEach(l=>{
+    if(!l){gap=true;return}
+    const a=l.indexOf('->');
+    if(open)out[out.length-1]+=' '+l;
+    else if(a===0||l.startsWith('['))out.push(l);
+    else if(a>0||gap)out.push('',l);
+    else out.push(l);
+    const t=out[out.length-1];open=t.lastIndexOf('[')>t.lastIndexOf(']');gap=false;
+  });
   return out.join('\n');
 }
 
@@ -273,13 +319,15 @@ function twice(id,fn){
 const add=()=>document.getElementById('fi').click();
 document.getElementById('fi').onchange=async ev=>{
   for(const f of ev.target.files){
-    const name=f.name.replace(/\.(txt|pdf)$/i,''),fid='f'+name.replace(/\W+/g,'_');
+    const name=f.name.replace(/\.(txt|pdf|docx)$/i,''),fid='f'+name.replace(/\W+/g,'_');
     let entries=[];
     try{
       if(/\.pdf$/i.test(f.name)||f.type==='application/pdf'){
         toast(name+': PDF okunuyor');
         entries=parse(await pdfText(f),fid);
-      }else entries=parse(await f.text(),fid);
+      }else if(/\.docx$/i.test(f.name)||/wordprocessingml/.test(f.type))entries=parse(await docxText(f),fid);
+      else if(/\.doc$/i.test(f.name))throw {tr:'eski .doc biçimi, Word\'de .docx olarak kaydet'};
+      else entries=parse(await f.text(),fid);
     }catch(e){toast(name+': '+(e&&e.tr||'dosya okunamadı'));continue}
     if(!entries.length){toast(name+': kayıt bulunamadı');continue}
     const i=files.findIndex(x=>x.id===fid),o={id:fid,name,entries};
@@ -351,7 +399,7 @@ function render(){
   if(V.v==='home'||(!f&&V.v!=='quiz')){
     const d=P.today.d===today()?P.today.n:0;
     h=`<h1>Altyazı</h1><div class="mute">Dizi kelimelerini test et${d?` · bugün ${d} soru çözdün`:''}</div>
-    <button class="add" onclick="add()">+ Kelime dosyası ekle (.txt veya .pdf)</button>`;
+    <button class="add" onclick="add()">+ Kelime dosyası ekle (.txt, .pdf, .docx)</button>`;
     files.forEach(x=>{const n=x.entries.filter(isL).length;
       h+=`<button class="file" onclick="go('file','${x.id}')"><b>${esc(x.name)}</b><span class="mute">${x.entries.length} kayıt · ${n} öğrenildi</span></button>`});
     if(!files.length)h+=`<p class="mute">Başlamak için bir bölümün kelime dosyasını ekle. Dosyalar bu cihazda saklanır.</p>`;
